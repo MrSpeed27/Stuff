@@ -114,7 +114,7 @@
         // Every module gets its own view of the game's request functions; all of them pass through here.
         const Safety = (() => {
             const PRIORITY = new Set(['attack', 'stash', 'spy']);   // timing-critical: never queued, not held by the captcha backoff or activity hours
-            const NO_BREAKER = new Set(['attack', 'alert', 'stash', 'spy']);  // attack errors are mostly your inputs; alert only reads
+            const NO_BREAKER = new Set(['attack', 'alert', 'stash', 'spy', 'selfcheck']);  // attack errors are mostly your inputs; alert only reads
             const BACKOFF_MIN = [2, 4, 8, 15, 30];
             const st = {
                 dry: !!Storage.load('safe_dry', false),

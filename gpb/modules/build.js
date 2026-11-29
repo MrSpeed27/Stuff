@@ -268,6 +268,21 @@ window.GPB.register('build', function (ctx) {
     uw.$.Observer(uw.GameEvents.town.town_switch).subscribe(() => updateUI());
     updateUI(); paintOrder();
     // for the planner: read and replace a build order
+    // for the balancer: the building Auto Build will build next in a town (same rules as getNextBuild, nothing is sent)
+    window.GPB.nextBuild = (town_id) => {
+        try {
+            const target = townTargets[town_id]; if (!target) return null;
+            const town = uw.ITowns.towns[town_id], buildings = { ...town.getBuildings().attributes };
+            for (const order of town.buildingOrders().models) buildings[order.attributes.building_type] += order.attributes.tear_down ? -1 : 1;
+            const wants = (b, lvl) => target[b] && target[b] > (buildings[b] || 0) && (buildings[b] || 0) < lvl;
+            for (const step of (townGoals[town_id] ? townGoals[town_id].steps : []).concat(orderFor(town_id))) {
+                const list = step.b.length > 1 ? [...step.b].sort((x, y) => (buildings[x] || 0) - (buildings[y] || 0)) : step.b;
+                for (const b of list) if (wants(b, step.lvl)) return b;
+            }
+            for (const b of BUILDINGS) if (target[b] && (buildings[b] || 0) < target[b]) return b;
+        } catch (e) {}
+        return null;
+    };
     window.GPB.buildGoals = {
         get: (tid) => townGoals[tid] || null,
         set: (tid, label, steps) => {

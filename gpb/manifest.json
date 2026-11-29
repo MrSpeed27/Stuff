@@ -1,5 +1,5 @@
 {
-  "version": "3.15.0",
+  "version": "3.16.0",
   "modules": [
     {
       "id": "overview",
@@ -50,6 +50,10 @@
       "enabled": true
     },
     {
+      "id": "balancer",
+      "enabled": true
+    },
+    {
       "id": "gods",
       "enabled": true
     },
@@ -75,6 +79,10 @@
     },
     {
       "id": "spy",
+      "enabled": true
+    },
+    {
+      "id": "selfcheck",
       "enabled": true
     }
   ]
