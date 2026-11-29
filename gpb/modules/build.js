@@ -38,12 +38,43 @@ window.GPB.register('build', function (ctx) {
             </div>
         </div>` });
 
+    addModule({ tab: 'build', tabLabel: '🏛 Build', html: `
+        <div class="gpb-module">
+            <div class="gpb-module-header"><div class="gpb-module-name"><div class="gpb-status-dot on"></div>Build order</div></div>
+            <div class="gpb-module-body open">
+                <div style="font-size:9px;color:#6e7681;margin-bottom:6px;">The order Auto Build follows. Each step raises the building(s) to that level, then moves on; a step already reached is skipped. Your target levels stay the ceiling. Steps with several buildings build whichever is lowest first.</div>
+                <div class="gpb-row"><span class="gpb-label">Order for</span><select class="gpb-select" id="gpb-bo-key" style="width:170px;font-size:10px;"></select></div>
+                <div id="gpb-bo-list" style="font-size:10px;margin-bottom:6px;"></div>
+                <div style="display:flex;gap:4px;align-items:center;margin-bottom:4px;">
+                    <select class="gpb-select" id="gpb-bo-b" style="flex:1;font-size:10px;"></select>
+                    <span style="font-size:10px;color:#8b949e;">→</span>
+                    <input class="gpb-input" id="gpb-bo-lvl" type="number" min="1" max="45" value="10" style="width:46px;">
+                    <div class="gpb-btn success" id="gpb-bo-add" style="font-size:9px;">＋ Add step</div>
+                </div>
+                <div style="display:flex;gap:4px;justify-content:space-between;">
+                    <span style="font-size:9px;color:#6e7681;align-self:center;" id="gpb-bo-src"></span>
+                    <div class="gpb-btn" id="gpb-bo-reset" style="font-size:9px;">Reset to the built-in order</div>
+                </div>
+            </div>
+        </div>` });
+
     let interval = null, townTargets = Storage.load('ab_targets', {});
     // Tear-down is OFF by default so the bot never demolishes buildings you upgraded yourself.
     const allowTearDown = Storage.load('ab_teardown', false);
     const BUILDINGS = ['main', 'storage', 'farm', 'academy', 'temple', 'barracks', 'docks', 'market', 'hide', 'lumber', 'stoner', 'ironer', 'wall'];
     let buildTemplates = Storage.load('ab_build_templates', {}), townTemplateName = Storage.load('ab_town_template_name', {});
     const DEFAULTS = { main: 25, storage: 35, farm: 45, academy: 36, temple: 30, barracks: 25, docks: 25, market: 20, hide: 10, lumber: 40, stoner: 40, ironer: 40, wall: 25 };
+    // the built-in order (what Auto Build always did); each step: buildings, level
+    const DEFAULT_ORDER = [
+        { b: ['lumber'], lvl: 3 }, { b: ['stoner'], lvl: 3 }, { b: ['farm'], lvl: 4 }, { b: ['ironer'], lvl: 3 }, { b: ['storage'], lvl: 4 }, { b: ['main'], lvl: 5 },
+        { b: ['barracks'], lvl: 5 }, { b: ['storage'], lvl: 8 }, { b: ['main'], lvl: 15 }, { b: ['farm'], lvl: 15 }, { b: ['storage', 'main'], lvl: 25 }, { b: ['hide'], lvl: 10 },
+        { b: ['lumber', 'stoner', 'ironer'], lvl: 15 }, { b: ['academy', 'farm'], lvl: 36 }, { b: ['docks', 'barracks'], lvl: 10 }, { b: ['wall'], lvl: 25 },
+        { b: ['docks', 'barracks', 'market'], lvl: 25 }, { b: ['lumber', 'stoner', 'ironer'], lvl: 40 }, { b: ['temple'], lvl: 30 }, { b: ['storage'], lvl: 35 }
+    ];
+    // your orders: '' = the order for towns without a template, otherwise one per template name
+    let buildOrders = Storage.load('ab_orders', {});
+    const orderKeyFor = (town_id) => { const t = townTemplateName[town_id]; return t && buildOrders[t] ? t : ''; };
+    const orderFor = (town_id) => buildOrders[orderKeyFor(town_id)] || DEFAULT_ORDER;
     const MAX_LEVELS = { main: 25, storage: 35, farm: 45, academy: 36, temple: 30, barracks: 25, docks: 25, market: 25, hide: 10, lumber: 40, stoner: 40, ironer: 40, wall: 25 };
 
     const updateUI = () => {
@@ -80,7 +111,7 @@ window.GPB.register('build', function (ctx) {
         const targets = townTargets[town.id];
         if (!targets || !Object.keys(targets).length) { Logger.log('Build', 'Set building targets first.', 'warn'); return; }
         buildTemplates[name] = Object.assign({}, targets); Storage.save('ab_build_templates', buildTemplates);
-        Logger.log('Build', `Template "${name}" saved.`, 'success'); $('#gpb-template-name').val(''); updateUI();
+        Logger.log('Build', `Template "${name}" saved.`, 'success'); $('#gpb-template-name').val(''); updateUI(); paintOrder();
     });
     $(document).on('click', '.gpb-tpl-apply', function () {
         const name = $(this).attr('data-tpl'), town = uw.ITowns.getCurrentTown(); if (!town) return;
@@ -93,8 +124,50 @@ window.GPB.register('build', function (ctx) {
     $(document).on('click', '.gpb-tpl-delete', function () {
         const name = $(this).attr('data-tpl'); delete buildTemplates[name]; Storage.save('ab_build_templates', buildTemplates);
         for (const tid of Object.keys(townTemplateName)) { if (townTemplateName[tid] === name) delete townTemplateName[tid]; }
-        Storage.save('ab_town_template_name', townTemplateName); Logger.log('Build', `Template "${name}" deleted.`, 'warn'); updateUI();
+        delete buildOrders[name]; Storage.save('ab_orders', buildOrders);
+        Storage.save('ab_town_template_name', townTemplateName); Logger.log('Build', `Template "${name}" deleted.`, 'warn'); updateUI(); paintOrder();
     });
+
+    // ─── build order editor ─────────────────────────────────────────────
+    let boKey = '';
+    const NAMES = { main: 'Senate', storage: 'Warehouse', farm: 'Farm', academy: 'Academy', temple: 'Temple', barracks: 'Barracks', docks: 'Harbor', market: 'Marketplace', hide: 'Cave', lumber: 'Timber camp', stoner: 'Quarry', ironer: 'Silver mine', wall: 'City wall' };
+    const bName = (b) => { try { const g = uw.GameData.buildings[b]; if (g && g.name) return g.name; } catch (e) {} return NAMES[b] || b; };
+    const editing = () => (buildOrders[boKey] || DEFAULT_ORDER).map(s => ({ b: [...s.b], lvl: s.lvl }));
+    const saveOrder = (steps) => { buildOrders[boKey] = steps; Storage.save('ab_orders', buildOrders); paintOrder(); };
+    const paintOrder = () => {
+        const keys = [''].concat(Object.keys(buildTemplates));
+        if (!keys.includes(boKey)) boKey = '';
+        $('#gpb-bo-key').html(keys.map(k => `<option value="${esc(k)}" ${k === boKey ? 'selected' : ''}>${k ? 'Template: ' + esc(k) : 'Towns without a template'}</option>`).join(''));
+        if (!$('#gpb-bo-b option').length) $('#gpb-bo-b').html(BUILDINGS.map(b => `<option value="${b}">${esc(bName(b))}</option>`).join(''));
+        const steps = buildOrders[boKey] || DEFAULT_ORDER;
+        $('#gpb-bo-src').text(buildOrders[boKey] ? 'Your order (' + steps.length + ' steps)' : 'The built-in order (' + steps.length + ' steps)');
+        $('#gpb-bo-list').html(steps.map((s, i) => `<div style="display:flex;align-items:center;gap:4px;background:#0d1117;border:1px solid #21262d;border-radius:4px;padding:2px 5px;margin-bottom:2px;">
+            <span style="color:#6e7681;width:18px;">${i + 1}.</span>
+            <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${s.b.map(b => esc(bName(b))).join(' + ')} → <b>${s.lvl}</b></span>
+            <span class="gpb-btn gpb-bo-act" data-act="up" data-i="${i}" style="font-size:9px;padding:1px 5px;" title="Move up">↑</span>
+            <span class="gpb-btn gpb-bo-act" data-act="down" data-i="${i}" style="font-size:9px;padding:1px 5px;" title="Move down">↓</span>
+            ${i > 0 ? `<span class="gpb-btn gpb-bo-act" data-act="join" data-i="${i}" style="font-size:9px;padding:1px 5px;" title="Join with the step above (build together)">⧉</span>` : ''}
+            ${s.b.length > 1 ? `<span class="gpb-btn gpb-bo-act" data-act="split" data-i="${i}" style="font-size:9px;padding:1px 5px;" title="Split into one step per building">⫼</span>` : ''}
+            <span class="gpb-btn gpb-bo-act" data-act="del" data-i="${i}" style="font-size:9px;padding:1px 5px;color:#f85149;" title="Delete">✕</span>
+        </div>`).join(''));
+    };
+    $(document).on('change', '#gpb-bo-key', function () { boKey = $(this).val(); paintOrder(); });
+    $(document).on('click', '.gpb-bo-act', function () {
+        const i = +$(this).attr('data-i'), act = $(this).attr('data-act'), steps = editing();
+        if (act === 'up' && i > 0) [steps[i - 1], steps[i]] = [steps[i], steps[i - 1]];
+        else if (act === 'down' && i < steps.length - 1) [steps[i + 1], steps[i]] = [steps[i], steps[i + 1]];
+        else if (act === 'del') steps.splice(i, 1);
+        else if (act === 'join' && i > 0) { const a = steps[i - 1], b = steps[i]; a.b = [...new Set(a.b.concat(b.b))]; a.lvl = Math.max(a.lvl, b.lvl); steps.splice(i, 1); }
+        else if (act === 'split') { const s = steps[i]; steps.splice(i, 1, ...s.b.map(b => ({ b: [b], lvl: s.lvl }))); }
+        else return;
+        saveOrder(steps);
+    });
+    $(document).on('click', '#gpb-bo-add', function () {
+        const b = $('#gpb-bo-b').val(), lvl = Math.max(1, Math.min(MAX_LEVELS[b] || 45, parseInt($('#gpb-bo-lvl').val()) || 1));
+        const steps = editing(); steps.push({ b: [b], lvl }); saveOrder(steps);
+        Logger.log('Build', `Build order${boKey ? ' "' + boKey + '"' : ''}: added ${bName(b)} → ${lvl}`, 'info');
+    });
+    $(document).on('click', '#gpb-bo-reset', function () { delete buildOrders[boKey]; Storage.save('ab_orders', buildOrders); paintOrder(); Logger.log('Build', `Build order${boKey ? ' "' + boKey + '"' : ''} back to the built-in order`, 'info'); });
 
     const isFullQueue = (town_id) => {
         try {
@@ -129,16 +202,11 @@ window.GPB.register('build', function (ctx) {
             if (Array.isArray(build)) { for (const b of build) { if (await tear(b)) return true; } return false; }
             if (target[build] !== undefined && target[build] < buildings[build]) { await postTearDown(build, town_id); return true; } return false;
         };
-        if (buildings.docks < 1) {
-            if (await check('lumber', 3)) return; if (await check('stoner', 3)) return; if (await check('farm', 4)) return;
-            if (await check('ironer', 3)) return; if (await check('storage', 4)) return; if (await check('main', 5)) return;
-            if (await check('barracks', 5)) return; if (await check('storage', 8)) return; if (await check('main', 15)) return;
+        for (const step of orderFor(town_id)) {
+            // several buildings in one step: the lowest first (ties in random order)
+            const list = step.b.length > 1 ? [...step.b].sort((x, y) => (buildings[x] || 0) - (buildings[y] || 0) || Math.random() - 0.5) : step.b;
+            for (const b of list) if (await check(b, step.lvl)) return;
         }
-        if (await check('farm', 15)) return; if (await check(['storage', 'main'], 25)) return; if (await check('hide', 10)) return;
-        if (await check(['lumber', 'stoner', 'ironer'], 15)) return; if (await check(['academy', 'farm'], 36)) return;
-        if (await check(['docks', 'barracks'], 10)) return; if (await check('wall', 25)) return;
-        if (await check(['docks', 'barracks', 'market'], 25)) return; if (await check(['lumber', 'stoner', 'ironer'], 40)) return;
-        if (await check('temple', 30)) return; if (await check('storage', 35)) return;
         // Fallback: build any building still below its user-set target (handles targets above staged thresholds)
         for (const b of BUILDINGS) {
             if (target[b] && buildings[b] < target[b]) { await postBuild(b, town_id); return; }
@@ -192,5 +260,7 @@ window.GPB.register('build', function (ctx) {
         Logger.log('Build', `${town.getName()}: disabled`, 'warn'); updateUI();
     });
     uw.$.Observer(uw.GameEvents.town.town_switch).subscribe(() => updateUI());
-    updateUI();
+    updateUI(); paintOrder();
+    // for the planner: read and replace a build order
+    window.GPB.buildOrder = { get: (key) => (buildOrders[key || ''] || DEFAULT_ORDER).map(s => ({ b: [...s.b], lvl: s.lvl })), set: (key, steps) => { buildOrders[key || ''] = steps; Storage.save('ab_orders', buildOrders); paintOrder(); } };
 });
