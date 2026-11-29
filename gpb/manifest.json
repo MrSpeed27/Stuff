@@ -1,6 +1,10 @@
 {
-  "version": "3.10.0",
+  "version": "3.11.0",
   "modules": [
+    {
+      "id": "overview",
+      "enabled": true
+    },
     {
       "id": "farm",
       "enabled": true
