@@ -40,7 +40,7 @@ window.GPB.register('selfcheck', function (ctx) {
         ['Unit data', 'attack, train', () => !!uw.GameData && !!uw.GameData.units && has(uw.GameData.units.sword, 'speed')],
         ['Building data (costs, requirements)', 'planner', () => { const b = tryv(() => uw.GameData.buildings.academy); return has(b, 'resources') && has(b, 'wood_factor') && has(b, 'dependencies') && has(b, 'max_level'); }],
         ['Research data', 'research, planner', () => { const r = tryv(() => Object.values(uw.GameData.researches)[0]); return has(r, 'research_points') && has(r, 'building_dependencies'); }],
-        ['Research point rules', 'planner', () => has(tryv(() => uw.Game.constants.research), 'points_per_academy_level')],
+        ['Research point rules', 'planner', () => has(tryv(() => uw.Game.constants.academy), 'points_per_academy_level') || has(tryv(() => uw.Game.constants.research), 'points_per_academy_level')],
         ['Gold exchange constants', 'market', () => { const k = tryv(() => uw.Game.constants.market.premium_exchange); return has(k, 'resource_base_price') && has(k, 'resource_price_elasticity'); }],
         ['Gods and favor', 'gods', () => { const pg = tryv(() => uw.MM.getModelByNameAndPlayerId('PlayerGods')); return fn(pg, 'getCurrentFavorForGod') && fn(pg, 'getMaxFavor') && !!tryv(() => uw.GameData.powers); }],
         ['Movements (attacks, supports)', 'attack, alert, cave', () => { const m = anyModel('MovementsUnits'); if (!m) return 'skip'; return fn(m, 'isIncomingAttack') && fn(m, 'getTimeLeft') && has(m.attributes, 'arrival_at') && has(m.attributes, 'command_id'); }],

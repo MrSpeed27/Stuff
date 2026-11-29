@@ -1,7 +1,7 @@
 // GrepoBot Pro - Module: Planner (Build goals + Research planner). Reads only; it hands plans to Auto Build and Auto Research.
 // Data used: GameData.buildings (resources, *_factor, pop, pop_factor, build_time, build_time_factor, dependencies, max_level),
 // GameData.researches (research_points, building_dependencies, research_dependencies, resources),
-// Game.constants.research (points_per_academy_level, points_per_library_level),
+// Game.constants.academy (points_per_academy_level, points_per_library_level),
 // BuildingBuildData (the game's real cost and time for each building's next level, used to scale the formulas to your town).
 // Cost of level L = base × L^factor × your modifier (0.85 with Architecture). Population of level L = pop × (L^pop_factor − (L−1)^pop_factor).
 window.GPB.register('planner', function (ctx) {
@@ -118,7 +118,7 @@ window.GPB.register('planner', function (ctx) {
 
     // ─── research planner ────────────────────────────────────────────────
     let picked = [];   // research ids in the order you clicked them
-    const K = () => { try { return uw.Game.constants.research; } catch (e) { return null; } };
+    const K = () => { try { const c = uw.Game.constants; const k = (c.academy && c.academy.points_per_academy_level) ? c.academy : c.research; return k && k.points_per_academy_level ? k : null; } catch (e) { return null; } };   // the rules live under constants.academy
     const researched = (t) => { try { return t.getResearches().attributes || {}; } catch (e) { return {}; } };
     const queuedIds = (tid) => {
         const out = new Set();
