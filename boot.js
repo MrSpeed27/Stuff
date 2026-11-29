@@ -306,11 +306,12 @@
         // ─── CSS ────────────────────────────────────────────────────────────────────
         const css = `
             #gpb-panel {
-                position: fixed; top: 60px; right: 10px; width: 320px;
+                position: fixed; top: 60px; right: 10px; width: 440px; max-width: calc(100vw - 20px);
                 background: rgba(13,17,23,0.97); border: 1px solid #30363d; border-radius: 10px;
                 z-index: 99999; font-family: 'Segoe UI', system-ui, sans-serif; color: #c9d1d9;
                 box-shadow: 0 8px 32px rgba(0,0,0,0.7), 0 0 0 1px rgba(88,166,255,0.1);
-                user-select: none; min-width: 320px; backdrop-filter: blur(10px);
+                user-select: none; min-width: 340px; backdrop-filter: blur(10px);
+                resize: horizontal; overflow: hidden;   /* drag the right edge to change the width */
             }
             #gpb-header {
                 display: flex; align-items: center; justify-content: space-between;
@@ -322,9 +323,11 @@
             #gpb-header .gpb-version { font-size: 10px; color: #6e7681; }
             #gpb-minimize { cursor: pointer; color: #6e7681; font-size: 16px; line-height: 1; padding: 2px 6px; border-radius: 4px; transition: all 0.15s; }
             #gpb-minimize:hover { background: #21262d; color: #c9d1d9; }
-            #gpb-body { padding: 8px; }
-            #gpb-tabs { display: flex; gap: 2px; margin-bottom: 8px; background: #161b22; border-radius: 6px; padding: 3px; }
-            .gpb-tab { flex: 1; text-align: center; padding: 5px 4px; font-size: 10px; font-weight: 600; border-radius: 4px; cursor: pointer; color: #6e7681; transition: all 0.15s; letter-spacing: 0.3px; }
+            #gpb-panel *, #gpb-panel *::before, #gpb-panel *::after { box-sizing: border-box; }
+            #gpb-body { padding: 8px; max-height: calc(100vh - 140px); overflow-y: auto; }
+            #gpb-body::-webkit-scrollbar { width: 5px; } #gpb-body::-webkit-scrollbar-thumb { background: #30363d; border-radius: 3px; }
+            #gpb-tabs { display: flex; flex-wrap: wrap; gap: 3px; margin-bottom: 8px; background: #161b22; border-radius: 6px; padding: 3px; }
+            .gpb-tab { flex: 1 1 68px; white-space: nowrap; text-align: center; padding: 6px 6px; font-size: 11px; font-weight: 600; border-radius: 4px; cursor: pointer; color: #6e7681; transition: all 0.15s; letter-spacing: 0.3px; }
             .gpb-tab:hover { color: #c9d1d9; }
             .gpb-tab.active { background: #21262d; color: #58a6ff; box-shadow: 0 1px 3px rgba(0,0,0,0.4); }
             .gpb-section { display: none; }
@@ -354,7 +357,7 @@
             .gpb-input:focus { border-color: #58a6ff; }
             .gpb-select { background: #0d1117; border: 1px solid #30363d; border-radius: 4px; padding: 3px 6px; font-size: 11px; color: #c9d1d9; outline: none; }
             .gpb-stat { font-size: 10px; color: #3fb950; font-weight: 600; }
-            #gpb-log-entries { user-select: text; cursor: text; height: 160px; overflow-y: auto; background: #0d1117; border: 1px solid #21262d; border-radius: 6px; padding: 6px; font-size: 11px; font-family: 'Consolas', monospace; }
+            #gpb-log-entries { user-select: text; cursor: text; height: 280px; resize: vertical; min-height: 120px; overflow-y: auto; background: #0d1117; border: 1px solid #21262d; border-radius: 6px; padding: 6px; font-size: 11px; font-family: 'Consolas', monospace; }
             #gpb-log-entries::-webkit-scrollbar { width: 4px; }
             #gpb-log-entries::-webkit-scrollbar-track { background: #0d1117; }
             #gpb-log-entries::-webkit-scrollbar-thumb { background: #30363d; border-radius: 2px; }
@@ -406,6 +409,14 @@
                 </div>
             </div>
         </div>`);
+
+        // the panel remembers the width you drag it to
+        (function () {
+            const w = parseInt(Storage.load('panel_w', 0));
+            if (w >= 340) $('#gpb-panel').css('width', Math.min(w, window.innerWidth - 20) + 'px');
+            let t = null;
+            try { new ResizeObserver(() => { clearTimeout(t); t = setTimeout(() => { const now = Math.round($('#gpb-panel').outerWidth()); if (now >= 340 && !$('#gpb-panel').hasClass('collapsed')) Storage.save('panel_w', now); }, 400); }).observe(document.getElementById('gpb-panel')); } catch (e) {}
+        })();
 
         $('#gpb-minimize').on('click', function () {
             const collapsed = $('#gpb-panel').toggleClass('collapsed').hasClass('collapsed');
