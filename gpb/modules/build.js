@@ -44,7 +44,7 @@ window.GPB.register('build', function (ctx) {
             <div class="gpb-module-body open">
                 <div style="font-size:9px;color:#6e7681;margin-bottom:6px;">The order Auto Build follows. Each step raises the building(s) to that level, then moves on; a step already reached is skipped. Your target levels stay the ceiling. Steps with several buildings build whichever is lowest first.</div>
                 <div class="gpb-row"><span class="gpb-label">Order for</span><select class="gpb-select" id="gpb-bo-key" style="width:170px;font-size:10px;"></select></div>
-                <div id="gpb-bo-list" style="font-size:10px;margin-bottom:6px;"></div>
+                <div id="gpb-bo-list" style="font-size:10px;margin-bottom:6px;max-height:240px;overflow-y:auto;"></div>
                 <div style="display:flex;gap:4px;align-items:center;margin-bottom:4px;">
                     <select class="gpb-select" id="gpb-bo-b" style="flex:1;font-size:10px;"></select>
                     <span style="font-size:10px;color:#8b949e;">→</span>
@@ -73,6 +73,8 @@ window.GPB.register('build', function (ctx) {
     ];
     // your orders: '' = the order for towns without a template, otherwise one per template name
     let buildOrders = Storage.load('ab_orders', {});
+    // goals from the planner: per town, steps that come before the build order until they are reached
+    let townGoals = Storage.load('ab_goals', {});
     const orderKeyFor = (town_id) => { const t = townTemplateName[town_id]; return t && buildOrders[t] ? t : ''; };
     const orderFor = (town_id) => buildOrders[orderKeyFor(town_id)] || DEFAULT_ORDER;
     const MAX_LEVELS = { main: 25, storage: 35, farm: 45, academy: 36, temple: 30, barracks: 25, docks: 25, market: 25, hide: 10, lumber: 40, stoner: 40, ironer: 40, wall: 25 };
@@ -202,7 +204,11 @@ window.GPB.register('build', function (ctx) {
             if (Array.isArray(build)) { for (const b of build) { if (await tear(b)) return true; } return false; }
             if (target[build] !== undefined && target[build] < buildings[build]) { await postTearDown(build, town_id); return true; } return false;
         };
-        for (const step of orderFor(town_id)) {
+        const goal = townGoals[town_id];
+        if (goal && goal.steps.every(s => s.b.every(b => (buildings[b] || 0) >= s.lvl))) {
+            Logger.log('Build', `${town.getName()}: goal reached (${goal.label})`, 'success'); delete townGoals[town_id]; Storage.save('ab_goals', townGoals);
+        }
+        for (const step of (townGoals[town_id] ? townGoals[town_id].steps : []).concat(orderFor(town_id))) {
             // several buildings in one step: the lowest first (ties in random order)
             const list = step.b.length > 1 ? [...step.b].sort((x, y) => (buildings[x] || 0) - (buildings[y] || 0) || Math.random() - 0.5) : step.b;
             for (const b of list) if (await check(b, step.lvl)) return;
@@ -262,5 +268,16 @@ window.GPB.register('build', function (ctx) {
     uw.$.Observer(uw.GameEvents.town.town_switch).subscribe(() => updateUI());
     updateUI(); paintOrder();
     // for the planner: read and replace a build order
+    window.GPB.buildGoals = {
+        get: (tid) => townGoals[tid] || null,
+        set: (tid, label, steps) => {
+            const town = uw.ITowns.towns[tid]; if (!town) return;
+            const lv = town.getBuildings().attributes;
+            townTargets[tid] = townTargets[tid] || {};
+            for (const st of steps) for (const b of st.b) townTargets[tid][b] = Math.max(townTargets[tid][b] || 0, lv[b] || 0, st.lvl);
+            townGoals[tid] = { label, steps }; Storage.save('ab_goals', townGoals); Storage.save('ab_targets', townTargets); updateUI();
+        },
+        clear: (tid) => { delete townGoals[tid]; Storage.save('ab_goals', townGoals); updateUI(); }
+    };
     window.GPB.buildOrder = { get: (key) => (buildOrders[key || ''] || DEFAULT_ORDER).map(s => ({ b: [...s.b], lvl: s.lvl })), set: (key, steps) => { buildOrders[key || ''] = steps; Storage.save('ab_orders', buildOrders); paintOrder(); } };
 });

@@ -189,4 +189,9 @@ window.GPB.register('research', function (ctx) {
     });
     uw.$.Observer(uw.GameEvents.town.town_switch).subscribe(updateUI);
     updateUI();
+    // for the planner: read and replace a town's research queue
+    window.GPB.researchQueue = {
+        get: (tid) => [...getQueue(tid)],
+        set: (tid, ids) => { if (ids && ids.length) townQueues[tid] = [...ids]; else delete townQueues[tid]; delete townTemplateName[tid]; Storage.save('ar_town_queues', townQueues); Storage.save('ar_town_template_name', townTemplateName); updateUI(); }
+    };
 });

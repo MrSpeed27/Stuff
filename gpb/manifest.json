@@ -1,5 +1,5 @@
 {
-  "version": "3.12.0",
+  "version": "3.13.0",
   "modules": [
     {
       "id": "overview",
@@ -35,6 +35,10 @@
     },
     {
       "id": "research",
+      "enabled": true
+    },
+    {
+      "id": "planner",
       "enabled": true
     },
     {
