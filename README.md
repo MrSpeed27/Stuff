@@ -1,7 +1,7 @@
 # GrepoBot Pro
 
 A Tampermonkey userscript that adds an automation panel to the browser game Grepolis:
-farming, building, training, research, trade, wonders, festivals, an incoming-attack alert with details, cave stashing, timed spies, a resource balancer between your towns, a daily self-check, a read-only gold exchange watcher, favor use, island quest rewards, an all-towns overview, an editable build order, build goals and a research planner,
+farming, building, training, research, trade, wonders, festivals, an incoming-attack alert with details, cave stashing, timed spies, a resource balancer between your towns, a daily self-check, intel from the reports you open, a read-only gold exchange watcher, favor use, island quest rewards, an all-towns overview, an editable build order, build goals and a research planner,
 and an attack/support scheduler that can land on an exact second.
 
 This repository holds only the bot's own code. No game files are included.
