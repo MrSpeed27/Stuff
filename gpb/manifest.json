@@ -1,0 +1,53 @@
+{
+  "version": "3.4.1",
+  "modules": [
+    {
+      "id": "farm",
+      "enabled": true
+    },
+    {
+      "id": "rural",
+      "enabled": true
+    },
+    {
+      "id": "bootcamp",
+      "enabled": true
+    },
+    {
+      "id": "build",
+      "enabled": true
+    },
+    {
+      "id": "gratis",
+      "enabled": true
+    },
+    {
+      "id": "party",
+      "enabled": true
+    },
+    {
+      "id": "research",
+      "enabled": true
+    },
+    {
+      "id": "trade",
+      "enabled": true
+    },
+    {
+      "id": "wonder",
+      "enabled": true
+    },
+    {
+      "id": "train",
+      "enabled": true
+    },
+    {
+      "id": "alert",
+      "enabled": true
+    },
+    {
+      "id": "attack",
+      "enabled": true
+    }
+  ]
+}
