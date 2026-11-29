@@ -25,6 +25,11 @@ window.GPB.register('farm', function (ctx) {
                     </div>
                 </div>
                 <div class="gpb-row">
+                    <span class="gpb-label" title="Loot goes to your town on each island with the most free warehouse space. An island is skipped when even that town is fuller than this, so no loot is wasted.">Skip islands fuller than (%)</span>
+                    <input class="gpb-input" id="gpb-farm-full" type="number" min="50" max="100" step="5" style="width:50px">
+                </div>
+                <div id="gpb-farm-skip" style="font-size:9px;color:#6e7681;margin:-2px 0 6px;"></div>
+                <div class="gpb-row">
                     <span class="gpb-label">Next farm in</span>
                     <span class="gpb-stat" id="gpb-farm-timer">--</span>
                 </div>
@@ -35,7 +40,32 @@ window.GPB.register('farm', function (ctx) {
     let interval = null, busy = false, timerMs = 0, lastTick = Date.now();
     const settings = {
         timing: Storage.load('af_timing', 300000),
-        captainMode: Storage.load('af_captain', true)
+        captainMode: Storage.load('af_captain', true),
+        fullPct: Math.max(50, Math.min(100, parseInt(Storage.load('af_full', 90)) || 90))
+    };
+
+    // ─── smarter farming: per island, the town with the most free warehouse space; skip islands where it is too full ───
+    // fill = the emptiest resource as a share of the warehouse (loot is wood, stone and iron alike)
+    const fillOf = (id) => {
+        try { const r = uw.ITowns.towns[id].resources(), st = parseInt(r.storage) || 0; if (!st) return 0; return Math.min(r.wood, r.stone, r.iron) / st; } catch (e) { return 0; }
+    };
+    const pickTowns = () => {
+        const best = {}, skipped = [];
+        let models = [];
+        try { models = uw.MM.getOnlyCollectionByName('Town').models; } catch (e) {}
+        for (const t of models) {
+            const { on_small_island, island_id, id } = t.attributes;
+            if (on_small_island || !uw.ITowns.towns[id]) continue;
+            const f = fillOf(id);
+            if (!best[island_id] || f < best[island_id].f) best[island_id] = { id, f };
+        }
+        const list = [];
+        for (const { id, f } of Object.values(best)) {
+            if (f * 100 >= settings.fullPct) skipped.push(`${uw.ITowns.towns[id].getName()} ${Math.round(f * 100)}%`);
+            else list.push(id);
+        }
+        if (!models.length) return { list: islandTownIds(), skipped };   // fall back to the core's list
+        return { list, skipped };
     };
 
     const updateUI = () => {
@@ -50,14 +80,20 @@ window.GPB.register('farm', function (ctx) {
     };
 
     const claimMultiple = (base, boost) => new Promise(resolve => {
-        uw.gpAjax.ajaxPost('farm_town_overviews', 'claim_loads_multiple', { towns: islandTownIds(), time_option_base: base, time_option_booty: boost, claim_factor: 'normal' }, false, resolve);
+        uw.gpAjax.ajaxPost('farm_town_overviews', 'claim_loads_multiple', { towns: currentTowns, time_option_base: base, time_option_booty: boost, claim_factor: 'normal' }, false, resolve);
+        setTimeout(resolve, 8000);   // never wait forever (the game may refuse, or dry run sends nothing)
     });
 
     const claimSingle = (town_id, farm_town_id, relation_id, option = 1) =>
         gpPost(`FarmTownPlayerRelation/${relation_id}`, 'claim', { farm_town_id, type: 'resources', option }, town_id);
 
+    let currentTowns = [];
     const claim = async () => {
         const isCaptain = uw.GameDataPremium.isAdvisorActivated('captain');
+        const pick = pickTowns(); currentTowns = pick.list;
+        $('#gpb-farm-skip').text(pick.skipped.length ? 'Skipped (warehouse full): ' + pick.skipped.join(', ') : '');
+        if (pick.skipped.length) Logger.log('Farm', `Skipped ${pick.skipped.length} island${pick.skipped.length > 1 ? 's' : ''}, warehouse too full: ${pick.skipped.join(', ')}`, 'info');
+        if (!currentTowns.length) { Logger.log('Farm', 'Nothing to claim: every island\'s warehouse is too full', 'warn'); return; }
         Logger.log('Farm', `Claiming (captain:${isCaptain})`, 'info');
         if (isCaptain && settings.captainMode) {
             await sleep(rand(800, 2000));
@@ -66,7 +102,7 @@ window.GPB.register('farm', function (ctx) {
             Logger.log('Farm', 'Claimed all via captain', 'success');
             return;
         }
-        const polis = islandTownIds(), relations = uw.MM.getOnlyCollectionByName('FarmTownPlayerRelation').models,
+        const polis = currentTowns, relations = uw.MM.getOnlyCollectionByName('FarmTownPlayerRelation').models,
               farmTowns = uw.MM.getOnlyCollectionByName('FarmTown').models, now = Math.floor(Date.now() / 1000);
         let claimed = 0;
         for (const town_id of polis) {
@@ -113,6 +149,7 @@ window.GPB.register('farm', function (ctx) {
     $('#gpb-farm-10').on('click', () => { settings.timing = 600000; Storage.save('af_timing', settings.timing); updateUI(); });
     $('#gpb-farm-20').on('click', () => { settings.timing = 1200000; Storage.save('af_timing', settings.timing); updateUI(); });
     $('#gpb-farm-cap-on').on('click', () => { settings.captainMode = true; Storage.save('af_captain', true); updateUI(); });
+    $('#gpb-farm-full').val(settings.fullPct).on('change', function () { settings.fullPct = Math.max(50, Math.min(100, parseInt($(this).val()) || 90)); Storage.save('af_full', settings.fullPct); $(this).val(settings.fullPct); });
     $('#gpb-farm-cap-off').on('click', () => { settings.captainMode = false; Storage.save('af_captain', false); updateUI(); });
     updateUI();
     if (Storage.load('af_active', false)) toggle();
