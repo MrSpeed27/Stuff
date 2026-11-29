@@ -1,5 +1,5 @@
 {
-  "version": "3.8.0",
+  "version": "3.9.0",
   "modules": [
     {
       "id": "farm",
@@ -35,6 +35,10 @@
     },
     {
       "id": "market",
+      "enabled": true
+    },
+    {
+      "id": "gods",
       "enabled": true
     },
     {
