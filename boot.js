@@ -245,7 +245,10 @@
                 paint();
             }, 1000);
             // circuit breaker: three errors in a row (within 30 minutes) pause a module
+            const health = {};   // per module: last error / last success, for the dots on the tabs
             const noteLog = (id, msg, type) => {
+                const h = health[id] = health[id] || {};
+                if (type === 'error') { h.err = Date.now(); h.errMsg = msg; } else if (type === 'success') { h.ok = Date.now(); h.okMsg = msg; }
                 if (NO_BREAKER.has(id) || st.dry || st.captcha) return;
                 if (type === 'success') { st.fails[id] = 0; return; }
                 if (type !== 'error') return;
@@ -291,16 +294,18 @@
                 paint();
             };
             const forget = () => { mem = {}; saveMem(); Logger.log('System', 'Refused actions forgotten: modules may try them again', 'info'); paint(); };
-            return { post, get, blocked, noteLog, resume, paint, setDry, setBudget, setHours, forget, state: st, memory, inHours };
+            return { post, get, blocked, noteLog, resume, paint, setDry, setBudget, setHours, forget, state: st, memory, inHours, health };
         })();
 
         // the view of the game a module gets: same window, gated requests, a logger that feeds the circuit breaker
+        const tabModules = {};   // tab -> module ids, for the health dots
         const moduleCtx = (id) => {
             const gpAjax = { ajaxPost: (...a) => Safety.post(id, a), ajaxGet: (...a) => Safety.get(id, a) };
             const uwView = new Proxy(uw, { get: (t, k) => k === 'gpAjax' ? gpAjax : t[k] });
             const log = { log: (m, msg, type = 'info') => { Logger.log(m, msg, type); Safety.noteLog(id, msg, type); } };
             const post = (model_url, action_name, args, town_id) => { const data = { model_url, action_name, arguments: args }; if (town_id) data.town_id = town_id; Safety.post(id, ['frontend_bridge', 'execute', data]); };
-            return Object.assign({}, ctx, { uw: uwView, gpPost: post, Logger: log, blocked: () => Safety.blocked(id) });
+            const add = (opts) => { if (opts && opts.tab) (tabModules[opts.tab] = tabModules[opts.tab] || new Set()).add(id); return ctx.addModule(opts); };
+            return Object.assign({}, ctx, { uw: uwView, gpPost: post, Logger: log, blocked: () => Safety.blocked(id), addModule: add });
         };
 
         // ─── CSS ────────────────────────────────────────────────────────────────────
@@ -327,6 +332,7 @@
             #gpb-body { padding: 8px; max-height: calc(100vh - 140px); overflow-y: auto; }
             #gpb-body::-webkit-scrollbar { width: 5px; } #gpb-body::-webkit-scrollbar-thumb { background: #30363d; border-radius: 3px; }
             #gpb-tabs { display: flex; flex-wrap: wrap; gap: 3px; margin-bottom: 8px; background: #161b22; border-radius: 6px; padding: 3px; }
+            .gpb-tab-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-left: 4px; vertical-align: middle; background: transparent; }
             .gpb-tab { flex: 1 1 68px; white-space: nowrap; text-align: center; padding: 6px 6px; font-size: 11px; font-weight: 600; border-radius: 4px; cursor: pointer; color: #6e7681; transition: all 0.15s; letter-spacing: 0.3px; }
             .gpb-tab:hover { color: #c9d1d9; }
             .gpb-tab.active { background: #21262d; color: #58a6ff; box-shadow: 0 1px 3px rgba(0,0,0,0.4); }
@@ -398,6 +404,10 @@
                             <div class="gpb-row" style="margin:2px 0;"><span class="gpb-label" id="gpb-safe-mem" style="cursor:pointer;" title="Click to show or hide the list. Each refusal makes the bot wait longer before the same action: 10 min, 40 min, 3 h, 11 h, then 7 days. A success clears it."></span><span class="gpb-btn" id="gpb-safe-mem-forget" style="font-size:9px;padding:1px 6px;">Forget</span></div>
                             <div id="gpb-safe-mem-list" style="display:none;font-size:9px;color:#8b949e;max-height:80px;overflow-y:auto;"></div>
                             <div id="gpb-safe-status" style="font-size:9px;color:#6e7681;"></div>
+                            <div class="gpb-row" style="margin:6px 0 0;"><span class="gpb-label" title="Saves templates, build orders, research queues, schedules and every setting to a file, to load on another PC or browser.">Settings file</span>
+                                <span class="gpb-btn-group"><span class="gpb-btn" id="gpb-set-export">Export</span><span class="gpb-btn" id="gpb-set-import">Import</span></span></div>
+                            <input type="file" id="gpb-set-file" accept=".json,application/json" style="display:none">
+                            <div id="gpb-set-msg" style="font-size:9px;"></div>
                             <div id="gpb-safe-paused" style="font-size:10px;"></div>
                         </div>
                         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
@@ -458,6 +468,64 @@
         $('#gpb-safe-mem-forget').on('click', () => Safety.forget());
         $(document).on('click', '.gpb-safe-resume', function () { Safety.resume($(this).attr('data-id'), 'by you'); });
         Safety.paint();
+
+        // ─── module health: a dot on each tab ──────────────────────────────────
+        // red: paused by the circuit breaker · yellow: an error in the last 10 min · green: worked in the last 30 min · none: quiet
+        const paintHealth = () => {
+            const now = Date.now();
+            for (const [tab, ids] of Object.entries(tabModules)) {
+                let worst = 0; const lines = [];
+                for (const id of ids) {
+                    const h = Safety.health[id] || {}, paused = Safety.state.paused[id];
+                    const lvl = paused ? 3 : h.err && now - h.err < 600000 && !(h.ok > h.err) ? 2 : h.ok && now - h.ok < 1800000 ? 1 : 0;
+                    worst = Math.max(worst, lvl);
+                    lines.push(`${id}: ${paused ? 'paused (' + paused.why + ')' : lvl === 2 ? 'error: ' + h.errMsg : lvl === 1 ? 'working' : 'quiet'}`);
+                }
+                const $t = $(`.gpb-tab[data-tab="${tab}"]`); if (!$t.length) continue;
+                let $d = $t.find('.gpb-tab-dot'); if (!$d.length) $d = $('<span class="gpb-tab-dot"></span>').appendTo($t);
+                $d.css({ background: ['transparent', '#3fb950', '#ffd93d', '#f85149'][worst], 'box-shadow': worst ? '0 0 4px ' + ['', '#3fb950', '#ffd93d', '#f85149'][worst] : 'none' });
+                $t.attr('title', lines.join('\n'));
+            }
+        };
+        setInterval(paintHealth, 3000);
+
+        // ─── settings file: export / import every grepobot_ key ────────────────
+        const SKIP = /^grepobot_(safe_cap_|safe_refused_|panel_w$)/;   // per-browser things: captcha history, refusals, panel width
+        const setMsg = (t, c) => { $('#gpb-set-msg').css('color', c || '#8b949e').text(t); };
+        $('#gpb-set-export').on('click', () => {
+            const data = {};
+            for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('grepobot_') && !SKIP.test(k)) data[k] = localStorage.getItem(k); }
+            const file = { app: 'GrepoBot Pro', version: ($('#gpb-version').text() || '').replace(/^v/, ''), exported: new Date().toISOString(), world: (uw.Game && (uw.Game.world_id || uw.Game.world)) || null, keys: data };
+            const url = URL.createObjectURL(new Blob([JSON.stringify(file, null, 1)], { type: 'application/json' }));
+            const a = document.createElement('a'); a.href = url; a.download = `grepobot-settings-${new Date().toISOString().slice(0, 10)}.json`;
+            document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+            setMsg(`Exported ${Object.keys(data).length} settings.`, '#3fb950'); Logger.log('System', `Settings exported (${Object.keys(data).length} entries)`, 'success');
+        });
+        let pendingImport = null;
+        $('#gpb-set-import').on('click', () => { $('#gpb-set-file').val('').trigger('click'); });
+        $('#gpb-set-file').on('change', function () {
+            const f = this.files && this.files[0]; if (!f) return;
+            const r = new FileReader();
+            r.onload = () => {
+                try {
+                    const file = JSON.parse(r.result);
+                    if (!file || file.app !== 'GrepoBot Pro' || typeof file.keys !== 'object') throw new Error('not a GrepoBot settings file');
+                    const keys = Object.keys(file.keys).filter(k => k.startsWith('grepobot_') && !SKIP.test(k) && typeof file.keys[k] === 'string');
+                    for (const k of keys) JSON.parse(file.keys[k]);   // every value must be valid
+                    pendingImport = { keys, file };
+                    $('#gpb-set-msg').html(`<span style="color:#ffd93d;">Replace your settings with ${keys.length} from ${esc(f.name)} (v${esc(file.version || '?')}, ${esc((file.exported || '').slice(0, 10))})?</span> <span class="gpb-btn success" id="gpb-set-yes" style="font-size:9px;padding:1px 6px;">Yes, import</span> <span class="gpb-btn" id="gpb-set-no" style="font-size:9px;padding:1px 6px;">Cancel</span>`);
+                } catch (e) { pendingImport = null; setMsg('Import failed: ' + e.message, '#ff6b6b'); }
+            };
+            r.readAsText(f);
+        });
+        $(document).on('click', '#gpb-set-no', () => { pendingImport = null; setMsg(''); });
+        $(document).on('click', '#gpb-set-yes', () => {
+            if (!pendingImport) return;
+            for (const k of pendingImport.keys) localStorage.setItem(k, pendingImport.file.keys[k]);
+            Logger.log('System', `Settings imported (${pendingImport.keys.length} entries). Reload Grepolis to use them.`, 'success');
+            $('#gpb-set-msg').html('<span style="color:#3fb950;">Imported. Reload Grepolis (F5) so every module picks them up.</span>');
+            pendingImport = null;
+        });
 
         $('#gpb-log-clear').on('click', () => { Logger.entries = []; Logger.render(); });
         // Copies the whole log as plain text, oldest line first
