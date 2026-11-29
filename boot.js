@@ -120,8 +120,72 @@
                 dry: !!Storage.load('safe_dry', false),
                 budget: Math.max(5, Math.min(120, parseInt(Storage.load('safe_budget', 30)) || 30)),
                 stamps: [], queue: [], paused: {}, fails: {}, lastFail: {}, said: {},
-                captcha: false, until: 0, level: Storage.load('safe_cap_level', 0), lastCap: Storage.load('safe_cap_last', 0)
+                captcha: false, until: 0, level: Storage.load('safe_cap_level', 0), lastCap: Storage.load('safe_cap_last', 0),
+                hours: Object.assign({ on: false, from: '08:00', to: '01:00', breaks: true }, Storage.load('safe_hours', {})),
+                brk: { next: 0, until: 0 }, rest: null
             };
+            // ── decision memory: actions the game refused, per world, for up to 7 days ──
+            const world = () => { try { return (uw.Game && (uw.Game.world_id || uw.Game.world)) || 'world'; } catch (e) { return 'world'; } };
+            const memKey = () => 'safe_refused_' + world();
+            const DAY = 86400000, WAITS = [10 * 60000, 40 * 60000, 160 * 60000, 640 * 60000, 7 * DAY];
+            const loadMem = () => { const m = Storage.load(memKey(), {}), t = Date.now(); for (const k in m) if (t - m[k].last > 7 * DAY) delete m[k]; return m; };
+            let mem = null, memFor = null; const memory = () => { const k = memKey(); if (!mem || memFor !== k) { mem = loadMem(); memFor = k; } return mem; };   // reloads once the world is known
+            const saveMem = () => Storage.save(memKey(), memory());
+            const VOLATILE = new Set(['nl_init', 'no_sysmsg', 'h', 'json']);
+            const signature = (id, ctrl, act, params) => {
+                let p = '';
+                try { p = JSON.stringify(params, (k, v) => VOLATILE.has(k) ? undefined : v); } catch (e) {}
+                return `${id}|${ctrl}/${act}|${p}`;
+            };
+            const refusedWait = (sig) => { const r = memory()[sig]; if (!r) return 0; const left = r.last + WAITS[Math.min(r.count, WAITS.length) - 1] - Date.now(); return left > 0 ? left : 0; };
+            const noteRefused = (id, sig, msg) => {
+                const m = memory(), r = m[sig] || { count: 0, first: Date.now() };
+                r.count++; r.last = Date.now(); r.msg = String(msg || 'refused').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120); r.id = id; m[sig] = r; saveMem();
+                Logger.log(label(id), `The game refused this (${r.msg}). The same action is skipped for ${fmtWait(WAITS[Math.min(r.count, WAITS.length) - 1])}.`, 'warn');
+                paint();
+            };
+            const noteDone = (sig) => { if (memory()[sig]) { delete memory()[sig]; saveMem(); paint(); } };
+            const fmtWait = (ms) => ms >= DAY ? Math.round(ms / DAY) + ' days' : ms >= 3600000 ? (ms / 3600000).toFixed(ms >= 36000000 ? 0 : 1) + ' h' : Math.round(ms / 60000) + ' min';
+            // wraps the module's callback so the game's answer (done or refused) reaches the memory
+            const watch = (id, args) => {
+                if (PRIORITY.has(id)) return args;
+                const sig = signature(id, args[0], args[1], args[2]), cb = args[4];
+                const fn = typeof cb === 'function', success = fn ? cb : (cb && cb.success) || null, error = (cb && typeof cb === 'object' && cb.error) || null;
+                const a = args.slice(); while (a.length < 4) a.push(undefined);
+                // the game calls an object's success with (layout, data, flags, token) but a plain function with (data, token): keep what the module expects
+                a[4] = {
+                    success: function (layout, data, flags, token) { noteDone(sig); if (!success) return; return fn ? success.call(this, data, token) : success.apply(this, arguments); },
+                    error: function (layout, ret) { noteRefused(id, sig, ret && ret.error); if (error) return error.apply(this, arguments); }
+                };
+                return a;
+            };
+            // ── activity hours (your PC's clock) and random short breaks ──
+            const minutesOf = (hhmm) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || '').trim()); return m && +m[1] < 24 && +m[2] < 60 ? +m[1] * 60 + +m[2] : null; };
+            const inHours = (d = new Date()) => {
+                const f = minutesOf(st.hours.from), t = minutesOf(st.hours.to), n = d.getHours() * 60 + d.getMinutes();
+                if (f === null || t === null || f === t) return true;
+                return f < t ? n >= f && n < t : n >= f || n < t;
+            };
+            const restReason = () => {
+                if (!st.hours.on) return null;
+                if (!inHours()) return 'outside your activity hours';
+                if (st.hours.breaks && Date.now() < st.brk.until) return 'short break';
+                return null;
+            };
+            setInterval(() => {   // plans the breaks and logs each change once
+                const t = Date.now();
+                if (st.hours.on && st.hours.breaks && inHours()) {
+                    if (!st.brk.next) st.brk.next = t + rand(45, 120) * 60000;
+                    if (t >= st.brk.next && t >= st.brk.until) { st.brk.until = t + rand(5, 20) * 60000; st.brk.next = st.brk.until + rand(45, 120) * 60000; }
+                }
+                const why = restReason();
+                if (why !== st.rest) {
+                    if (why === 'short break') Logger.log('System', `Short break until ${new Date(st.brk.until).toTimeString().substr(0, 5)}: modules pause (scheduled attacks still go)`, 'info');
+                    else if (why) Logger.log('System', `Outside your activity hours: modules rest until ${st.hours.from} (scheduled attacks still go)`, 'info');
+                    else if (st.rest) Logger.log('System', 'Modules active again', 'success');
+                    st.rest = why; paint();
+                }
+            }, 5000);
             const label = (id) => id.charAt(0).toUpperCase() + id.slice(1);
             const once = (key, ms, fn) => { const t = Date.now(); if (!st.said[key] || t - st.said[key] > ms) { st.said[key] = t; fn(); } };
             const recent = () => { const t = Date.now() - 60000; while (st.stamps.length && st.stamps[0] < t) st.stamps.shift(); return st.stamps.length; };
@@ -136,13 +200,19 @@
                 if (st.captcha) return 'captcha on screen';
                 if (Date.now() < st.until && !PRIORITY.has(id)) return 'captcha backoff';
                 if (st.paused[id]) return 'paused';
+                if (!PRIORITY.has(id) && id !== 'alert') { const r = restReason(); if (r) return r; }
                 return null;
             };
             const realPost = (args) => { st.stamps.push(Date.now()); uw.gpAjax.ajaxPost(...args); };
             const post = (id, args) => {
                 const why = blocked(id);
                 if (why === 'dry run') { Logger.log(label(id), 'Dry run, not sent: ' + brief(args[0], args[1], args[2]), 'info'); return; }
-                if (why) { once(id + why, 60000, () => Logger.log(label(id), `Not sent (${why}): ${brief(args[0], args[1], args[2])}`, 'warn')); return; }
+                if (why) { const rest = why === 'short break' || why === 'outside your activity hours'; once(rest ? id + 'rest' : id + why, rest ? 30 * 60000 : 60000, () => Logger.log(label(id), `Not sent (${why}): ${brief(args[0], args[1], args[2])}`, rest ? 'info' : 'warn')); return; }
+                if (!PRIORITY.has(id)) {
+                    const sig = signature(id, args[0], args[1], args[2]), wait = refusedWait(sig);
+                    if (wait) { const r = memory()[sig]; once('mem' + sig, 10 * 60000, () => Logger.log(label(id), `Skipped: the game refused this ${r.count} time${r.count > 1 ? 's' : ''} (${r.msg}). Next try in ${fmtWait(wait)}.`, 'info')); return; }
+                    args = watch(id, args);
+                }
                 if (!PRIORITY.has(id) && (recent() >= st.budget || st.queue.length)) {
                     st.queue.push({ id, args, at: Date.now() });
                     once('budget', 60000, () => Logger.log('System', `Request budget reached (${st.budget} game actions a minute): queuing the rest`, 'warn'));
@@ -197,13 +267,31 @@
                 if (st.queue.length) parts.push(`${st.queue.length} queued`);
                 if (st.captcha) parts.push('captcha on screen: nothing is sent');
                 else if (Date.now() < st.until) parts.push(`captcha backoff until ${wallMs(st.until)}`);
+                if (st.rest === 'short break') parts.push(`short break until ${new Date(st.brk.until).toTimeString().substr(0, 5)}`);
+                else if (st.rest) parts.push(`resting until ${st.hours.from}`);
+                $('#gpb-safe-hours').attr('class', 'gpb-toggle ' + (st.hours.on ? 'on' : '')); $('#gpb-safe-breaks').attr('class', 'gpb-toggle ' + (st.hours.breaks ? 'on' : ''));
+                if (!$('#gpb-safe-from').is(':focus')) $('#gpb-safe-from').val(st.hours.from); if (!$('#gpb-safe-to').is(':focus')) $('#gpb-safe-to').val(st.hours.to);
+                $('#gpb-safe-hours-row2').toggle(st.hours.on);
+                const refs = Object.entries(memory());
+                $('#gpb-safe-mem').text(refs.length ? `${refs.length} refused action${refs.length > 1 ? 's' : ''} remembered` : 'No refused actions remembered');
+                $('#gpb-safe-mem-forget').toggle(refs.length > 0);
+                $('#gpb-safe-mem-list').html(refs.sort((x, y) => y[1].last - x[1].last).map(([k, r]) => `<div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(k)}">${esc(label(r.id || k.split('|')[0]))} ×${r.count}: ${esc(r.msg)} · ${refusedWait(k) ? 'next try in ' + esc(fmtWait(refusedWait(k))) : 'may try again'}</div>`).join(''));
                 $('#gpb-safe-status').text(parts.join(' · '));
                 const ids = Object.keys(st.paused);
                 $('#gpb-safe-paused').html(ids.map(id => `<div style="display:flex;justify-content:space-between;align-items:center;margin-top:3px;"><span style="color:#ff6b6b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:220px;" title="${esc(st.paused[id].why)}">⏸ ${esc(label(id))}: ${esc(st.paused[id].why)}</span><span class="gpb-btn gpb-safe-resume" data-id="${esc(id)}">Resume</span></div>`).join(''));
             };
             const setDry = (on) => { st.dry = on; Storage.save('safe_dry', on); if (on) st.queue.length = 0; Logger.log('System', on ? 'Dry run ON: modules only log what they would send' : 'Dry run OFF: modules send for real', on ? 'warn' : 'success'); paint(); };
             const setBudget = (n) => { st.budget = Math.max(5, Math.min(120, parseInt(n) || 30)); Storage.save('safe_budget', st.budget); paint(); };
-            return { post, get, blocked, noteLog, resume, paint, setDry, setBudget, state: st };
+            const setHours = (patch) => {
+                const h = Object.assign({}, st.hours, patch);
+                if (minutesOf(h.from) === null) h.from = st.hours.from; if (minutesOf(h.to) === null) h.to = st.hours.to;
+                h.from = h.from.padStart(5, '0'); h.to = h.to.padStart(5, '0');
+                st.hours = h; Storage.save('safe_hours', h); st.brk = { next: 0, until: 0 };
+                if ('on' in patch) Logger.log('System', h.on ? `Activity hours ON: modules act ${h.from}–${h.to} (your PC time)${h.breaks ? ', with random short breaks' : ''}` : 'Activity hours OFF: modules act around the clock', 'info');
+                paint();
+            };
+            const forget = () => { mem = {}; saveMem(); Logger.log('System', 'Refused actions forgotten: modules may try them again', 'info'); paint(); };
+            return { post, get, blocked, noteLog, resume, paint, setDry, setBudget, setHours, forget, state: st, memory, inHours };
         })();
 
         // the view of the game a module gets: same window, gated requests, a logger that feeds the circuit breaker
@@ -299,6 +387,13 @@
                         <div class="gpb-module" style="padding:6px 10px;">
                             <div class="gpb-row" style="margin-bottom:4px;"><span class="gpb-label" title="Every module logs what it would send and sends nothing. Reading the game still works.">Dry run (send nothing)</span><div class="gpb-toggle" id="gpb-safe-dry"></div></div>
                             <div class="gpb-row" style="margin-bottom:2px;"><span class="gpb-label" title="Above this, modules wait in a queue. Scheduled attacks are never held back.">Max game actions a minute</span><input class="gpb-input" id="gpb-safe-budget" type="number" min="5" max="120" style="width:50px"></div>
+                            <div class="gpb-row" style="margin-bottom:2px;"><span class="gpb-label" title="Modules only act in these hours (your PC's clock). Scheduled attacks always go.">Activity hours</span><div class="gpb-toggle" id="gpb-safe-hours"></div></div>
+                            <div id="gpb-safe-hours-row2">
+                                <div class="gpb-row" style="margin-bottom:2px;"><span class="gpb-label">From / to (your PC time)</span><span><input class="gpb-input" id="gpb-safe-from" type="text" placeholder="08:00" style="width:46px"> – <input class="gpb-input" id="gpb-safe-to" type="text" placeholder="01:00" style="width:46px"></span></div>
+                                <div class="gpb-row" style="margin-bottom:2px;"><span class="gpb-label" title="Every 45–120 minutes the modules pause for 5–20 minutes, like a person stepping away.">Random short breaks</span><div class="gpb-toggle" id="gpb-safe-breaks"></div></div>
+                            </div>
+                            <div class="gpb-row" style="margin:2px 0;"><span class="gpb-label" id="gpb-safe-mem" style="cursor:pointer;" title="Click to show or hide the list. Each refusal makes the bot wait longer before the same action: 10 min, 40 min, 3 h, 11 h, then 7 days. A success clears it."></span><span class="gpb-btn" id="gpb-safe-mem-forget" style="font-size:9px;padding:1px 6px;">Forget</span></div>
+                            <div id="gpb-safe-mem-list" style="display:none;font-size:9px;color:#8b949e;max-height:80px;overflow-y:auto;"></div>
                             <div id="gpb-safe-status" style="font-size:9px;color:#6e7681;"></div>
                             <div id="gpb-safe-paused" style="font-size:10px;"></div>
                         </div>
@@ -344,6 +439,12 @@
 
         $('#gpb-safe-dry').on('click', () => Safety.setDry(!Safety.state.dry));
         $('#gpb-safe-budget').val(Safety.state.budget).on('change', function () { Safety.setBudget($(this).val()); $(this).val(Safety.state.budget); });
+        $('#gpb-safe-hours').on('click', () => Safety.setHours({ on: !Safety.state.hours.on }));
+        $('#gpb-safe-breaks').on('click', () => Safety.setHours({ breaks: !Safety.state.hours.breaks }));
+        $('#gpb-safe-from').on('change', function () { Safety.setHours({ from: $(this).val() }); });
+        $('#gpb-safe-to').on('change', function () { Safety.setHours({ to: $(this).val() }); });
+        $('#gpb-safe-mem').on('click', () => $('#gpb-safe-mem-list').toggle());
+        $('#gpb-safe-mem-forget').on('click', () => Safety.forget());
         $(document).on('click', '.gpb-safe-resume', function () { Safety.resume($(this).attr('data-id'), 'by you'); });
         Safety.paint();
 

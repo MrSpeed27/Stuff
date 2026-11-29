@@ -20,7 +20,7 @@ Tampermonkey checks this repository for new versions and updates the script by i
 | Path | What it is |
 | --- | --- |
 | `grepobot-pro.user.js` | The one file Tampermonkey installs: the core and every module, built from the files below |
-| `boot.js` | The core: panel, log, storage, safety rails (dry run, request budget, circuit breaker, captcha backoff), module loader |
+| `boot.js` | The core: panel, log, storage, safety rails (dry run, request budget, circuit breaker, captcha backoff, refused-action memory, activity hours), module loader |
 | `gpb/manifest.json` | Version number and the list of modules |
 | `gpb/modules/*.js` | One file per module |
 | `build_local.py` | Rebuilds `grepobot-pro.user.js` |
